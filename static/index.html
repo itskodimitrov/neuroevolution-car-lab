@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroEvolution Pro Lab — Автономно Шофиране & NEAT/RNN</title>
+  <link rel="stylesheet" href="/static/style.css?v=4" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="pulse-dot"></span>
+      <div>
+        <h1>NEUROEVOLUTION PRO LAB</h1>
+        <span class="sub-badge">MLP · RNN · NEAT · 2D Drift · Dual Arena</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="segmented" title="Режим на симулацията">
+        <button class="seg-btn active" data-mode="single" onclick="setMode('single')">Еволюция</button>
+        <button class="seg-btn" data-mode="dual" onclick="setMode('dual')">Дуел A vs B</button>
+        <button class="seg-btn" data-mode="human" onclick="setMode('human')">Човек vs AI</button>
+      </div>
+
+      <!-- Бърз избор на архитектура (видим винаги!) -->
+      <div class="quick-arch-bar" id="quick-arch-single">
+        <span class="dot cyan"></span>
+        <label>Мозък A:</label>
+        <button class="btn btn-sm quick-arch-btn active" data-arch="mlp_4" onclick="quickSetArch('A','mlp_4')">4 Неврона</button>
+        <button class="btn btn-sm quick-arch-btn" data-arch="mlp_24" onclick="quickSetArch('A','mlp_24')">24 Неврона</button>
+        <button class="btn btn-sm quick-arch-btn" data-arch="rnn_8" onclick="quickSetArch('A','rnn_8')">RNN 8</button>
+        <button class="btn btn-sm quick-arch-btn" data-arch="neat" onclick="quickSetArch('A','neat')">NEAT</button>
+      </div>
+
+      <div class="quick-arch-bar dual-bar" id="quick-arch-dual" style="display:none">
+        <span class="dot cyan"></span>
+        <label class="cyan"><strong>A:</strong></label>
+        <select id="top-arch-a" class="select-input cyan-border" onchange="quickSetArch('A', this.value)">
+          <option value="mlp_4" selected>4 Неврона (MLP)</option>
+          <option value="mlp_12">12 Неврона (MLP)</option>
+          <option value="mlp_24">24 Неврона (MLP)</option>
+          <option value="deep_12_8">Deep 12→8</option>
+          <option value="rnn_8">RNN 8 (Памет)</option>
+          <option value="neat">NEAT (Топология)</option>
+        </select>
+        <span class="vs-pill">VS</span>
+        <span class="dot magenta"></span>
+        <label class="magenta"><strong>B:</strong></label>
+        <select id="top-arch-b" class="select-input magenta-border" onchange="quickSetArch('B', this.value)">
+          <option value="mlp_4">4 Неврона (MLP)</option>
+          <option value="mlp_12">12 Неврона (MLP)</option>
+          <option value="mlp_24" selected>24 Неврона (MLP)</option>
+          <option value="deep_12_8">Deep 12→8</option>
+          <option value="rnn_8">RNN 8 (Памет)</option>
+          <option value="neat">NEAT (Топология)</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label>Скорост:</label>
+        <button class="btn speed-btn active" data-speed="1" onclick="setSpeed(1)">1x</button>
+        <button class="btn speed-btn" data-speed="5" onclick="setSpeed(5)">5x</button>
+        <button class="btn speed-btn" data-speed="20" onclick="setSpeed(20)">20x</button>
+        <button class="btn speed-btn" data-speed="50" onclick="setSpeed(50)">50x</button>
+        <button class="btn speed-btn" data-speed="100" onclick="setSpeed(100)">100x</button>
+      </div>
+
+      <div class="control-group">
+        <button id="btn-pause" class="btn" onclick="togglePause()">Пауза</button>
+        <button class="btn" onclick="resetSim()">Рестарт</button>
+        <button class="btn" onclick="exportBrain('A')" title="Запази най-добрия мозък (JSON)">Запази AI</button>
+        <button class="btn" onclick="triggerImportBrain()" title="Зареди запазен мозък (JSON)">Зареди AI</button>
+        <input type="file" id="brainFileInput" accept=".json" style="display:none" onchange="handleImportBrain(event)" />
+        <a href="/export-csv" class="btn">CSV</a>
+        <a href="/export-bundle" class="btn btn-primary" title="Изтегли пълен ZIP архив: отчет (.md), CSV таблици, логове, генерализация, Batch резултати и обучени мозъци">📦 ZIP Доклад</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="dashboard">
+    <!-- Ляв панел: 2D Симулация на пистата -->
+    <section class="panel track-panel">
+      <div class="toolbar">
+        <div class="tool-group">
+          <label>Писта:</label>
+          <select id="trackSelect" class="select-input" onchange="changeTrack(this.value)">
+            <option value="classic">Класическа Гран При</option>
+            <option value="technical">Технична с шикани</option>
+            <option value="monza">Високоскоростна (Монца)</option>
+            <option value="serpent">Серпентина (S-завои)</option>
+          </select>
+          <button class="btn btn-sm" onclick="changeTrack('random')" title="Генерирай случайна писта">🎲 Случайна</button>
+          <button id="btn-draw-track" class="btn btn-sm" onclick="toggleDrawTrack()" title="Нарисувай собствена писта с мишката">✏️ Рисувай</button>
+          <label class="inline-check" title="Прехвърли обучените шампиони на новата писта без рестарт">
+            <input type="checkbox" id="keepBrainsCheck" />
+            Запази AI
+          </label>
+        </div>
+
+        <div class="tool-group">
+          <div class="segmented small">
+            <button class="seg-btn tool-btn active" data-tool="inspect" onclick="setMapTool('inspect')">🔍 Кола</button>
+            <button class="seg-btn tool-btn" data-tool="obstacle" onclick="setMapTool('obstacle')">🚧 Конус</button>
+            <button class="seg-btn tool-btn" data-tool="ice" onclick="setMapTool('ice')">❄️ Лед</button>
+          </div>
+          <button id="btn-traffic" class="btn btn-sm" onclick="toggleTraffic()">🚗 Трафик</button>
+          <button class="btn btn-sm" onclick="clearHazards()" title="Изчисти конусите и леда">Изчисти</button>
+        </div>
+      </div>
+
+      <div class="layer-bar">
+        <div class="layer-toggles">
+          <label class="chip-toggle"><input type="checkbox" id="chk-rays" checked /> Сензори</label>
+          <label class="chip-toggle"><input type="checkbox" id="chk-racing-line" checked /> Racing Line</label>
+          <label class="chip-toggle"><input type="checkbox" id="chk-ghost" checked /> Ghost Replay</label>
+          <label class="chip-toggle"><input type="checkbox" id="chk-heatmap" /> Crash Heatmap</label>
+          <label class="chip-toggle"><input type="checkbox" id="chk-skids" checked /> Следи гуми</label>
+        </div>
+        <span id="track-status-hint" class="hint-text">Кликни кола за инспекция · А (Циан) / Б (Магента)</span>
+      </div>
+
+      <div class="canvas-wrapper">
+        <canvas id="trackCanvas" width="800" height="600"></canvas>
+
+        <!-- Горен HUD -->
+        <div class="hud-overlay">
+          <div class="hud-item">
+            <span class="hud-label">ПОКОЛЕНИЕ</span>
+            <span id="hud-gen" class="hud-value">1</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">ЖИВИ</span>
+            <span id="hud-alive" class="hud-value">50/50</span>
+          </div>
+          <div class="hud-item">
+            <span id="hud-label-a" class="hud-label cyan">A · 4 НЕВРОНА</span>
+            <span id="hud-progress-a" class="hud-value cyan">0%</span>
+          </div>
+          <div class="hud-item" id="hud-b-wrap" style="display:none">
+            <span id="hud-label-b" class="hud-label magenta">B · 24 НЕВРОНА</span>
+            <span id="hud-progress-b" class="hud-value magenta">0%</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">НАЙ-БЪРЗА ОБ.</span>
+            <span id="hud-best-lap" class="hud-value amber">—</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">СХОДИМОСТ</span>
+            <span id="hud-conv" class="hud-value">—</span>
+          </div>
+          <div class="hud-item" id="hud-shock-wrap" style="display:none">
+            <span class="hud-label">МУТАЦИЯ</span>
+            <span id="hud-mut" class="hud-value danger">⚡ 1.0x</span>
+          </div>
+        </div>
+
+        <!-- Легенда на активните популации горе вдясно на пистата -->
+        <div class="track-legend" id="track-legend">
+          <div class="tl-row">
+            <span class="dot cyan"></span>
+            <span id="tl-text-a">A: 4 Неврона (55 парам.)</span>
+          </div>
+          <div class="tl-row" id="tl-row-b" style="display:none">
+            <span class="dot magenta"></span>
+            <span id="tl-text-b">B: 24 Неврона (315 парам.)</span>
+          </div>
+          <div class="tl-row" id="tl-row-h" style="display:none">
+            <span class="dot gold"></span>
+            <span>Човек (WASD / Стрелки)</span>
+          </div>
+        </div>
+
+        <!-- Режим рисуване на писта -->
+        <div id="draw-banner" class="draw-banner" style="display:none">
+          <span>✏️ Кликни и влачи, за да очертаеш затворена писта</span>
+          <button class="btn btn-sm btn-primary" onclick="finishDrawTrack()">Готово</button>
+          <button class="btn btn-sm" onclick="cancelDrawTrack()">Отказ</button>
+        </div>
+
+        <!-- Режим Човек vs AI HUD -->
+        <div id="human-hud" class="human-hud" style="display:none">
+          <div class="hh-stat">
+            <span class="hud-label">СКОРОСТ</span>
+            <span id="hh-speed" class="hh-val">0 <small>km/h</small></span>
+          </div>
+          <div class="hh-stat">
+            <span class="hud-label">ДРИФТ</span>
+            <span id="hh-drift" class="hh-val amber">0%</span>
+          </div>
+          <div class="hh-stat">
+            <span class="hud-label">ТЕКУЩО ВРЕМЕ</span>
+            <span id="hh-time" class="hh-val">0.00s</span>
+          </div>
+          <div class="hh-stat">
+            <span class="hud-label">ТВОЯТ РЕКОРД</span>
+            <span id="hh-best" class="hh-val gold">—</span>
+          </div>
+          <div class="hh-stat">
+            <span class="hud-label">AI РЕКОРД</span>
+            <span id="hh-ai-best" class="hh-val cyan">—</span>
+          </div>
+          <div class="hh-keys">
+            <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> или Стрелки · <kbd>Space</kbd> Ръчна
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Дясна колона с 4 таба -->
+    <section class="panel right-panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="brain" onclick="switchTab('brain')">🧠 Мозък</button>
+        <button class="tab-btn" data-tab="stats" onclick="switchTab('stats')">📈 Графики</button>
+        <button class="tab-btn" data-tab="lab" onclick="switchTab('lab')">⚙️ Лаборатория</button>
+        <button class="tab-btn" data-tab="batch" onclick="switchTab('batch')">🧪 Batch Наука</button>
+      </div>
+
+      <!-- TAB 1: МОЗЪК И ТЕЛЕМЕТРИЯ -->
+      <div id="tab-brain" class="tab-content active">
+        <div class="panel-header compact">
+          <div class="brain-title-row">
+            <h2 id="brain-title">Мозък: Лидер A</h2>
+            <span id="brain-badge" class="mono-tag">MLP · 48 парам.</span>
+          </div>
+          <div class="mini-btns">
+            <button id="btn-follow-a" class="btn btn-xs" onclick="followLeader('A')">Лидер A</button>
+            <button id="btn-follow-b" class="btn btn-xs" style="display:none" onclick="followLeader('B')">Лидер B</button>
+          </div>
+        </div>
+
+        <div class="brain-canvas-box">
+          <canvas id="brainCanvas" width="540" height="260"></canvas>
+        </div>
+
+        <!-- Живи педали и телеметрия -->
+        <div class="telemetry-strip">
+          <div class="tele-bar-item">
+            <div class="tele-label"><span>Волан</span><span id="tel-steer">0.00</span></div>
+            <div class="bar-track center"><div id="bar-steer" class="bar-fill cyan"></div></div>
+          </div>
+          <div class="tele-bar-item">
+            <div class="tele-label"><span>Газ</span><span id="tel-throt">0%</span></div>
+            <div class="bar-track"><div id="bar-throt" class="bar-fill green"></div></div>
+          </div>
+          <div class="tele-bar-item">
+            <div class="tele-label"><span>Спирачка</span><span id="tel-brake">0%</span></div>
+            <div class="bar-track"><div id="bar-brake" class="bar-fill red"></div></div>
+          </div>
+          <div class="tele-bar-item">
+            <div class="tele-label"><span>Дрифт / Плъзгане</span><span id="tel-drift">0%</span></div>
+            <div class="bar-track"><div id="bar-drift" class="bar-fill amber"></div></div>
+          </div>
+        </div>
+
+        <!-- Разпределение на теглата -->
+        <div class="sub-card">
+          <div class="panel-header compact">
+            <h3>Разпределение на синаптичните тегла</h3>
+            <span id="weight-stats-tag" class="mono-tag">μ=0.00 · σ=0.00</span>
+          </div>
+          <canvas id="weightHistCanvas" width="520" height="84"></canvas>
+        </div>
+
+        <div class="legend-row">
+          <span><i class="dot green"></i> + Тегло</span>
+          <span><i class="dot red"></i> − Тегло</span>
+          <span><i class="dot purple"></i> Рекурентна памет (RNN)</span>
+          <span><i class="dot cyan"></i> + Активация</span>
+        </div>
+      </div>
+
+      <!-- TAB 2: ГРАФИКИ И СТАТИСТИКА -->
+      <div id="tab-stats" class="tab-content">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span id="kpi-title-a" class="kpi-title cyan">A · 4 Неврона (Best)</span>
+            <span id="kpi-best-a" class="kpi-num cyan">0.0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-title">Mean ± σ (A)</span>
+            <span id="kpi-mean-a" class="kpi-num">0.0 ± 0.0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-title">Оцелели / Видове (A)</span>
+            <span id="kpi-surv-a" class="kpi-num">0% · 1 sp</span>
+          </div>
+        </div>
+
+        <div id="kpi-grid-b" class="kpi-grid" style="display:none">
+          <div class="kpi-card border-magenta">
+            <span id="kpi-title-b" class="kpi-title magenta">B · 24 Неврона (Best)</span>
+            <span id="kpi-best-b" class="kpi-num magenta">0.0</span>
+          </div>
+          <div class="kpi-card border-magenta">
+            <span class="kpi-title">Mean ± σ (B)</span>
+            <span id="kpi-mean-b" class="kpi-num">0.0 ± 0.0</span>
+          </div>
+          <div class="kpi-card border-magenta">
+            <span class="kpi-title">Оцелели / Видове (B)</span>
+            <span id="kpi-surv-b" class="kpi-num">0% · 1 sp</span>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-title">Еволюционна крива (Fitness по поколения)</div>
+          <div class="chart-wrapper">
+            <canvas id="fitnessChart"></canvas>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-title">Генетично разнообразие (Diversity) & Оцеляемост (%)</div>
+          <div class="chart-wrapper small">
+            <canvas id="diversityChart"></canvas>
+          </div>
+        </div>
+
+        <div class="sub-card">
+          <div class="panel-header compact">
+            <h3>📜 Лог на събитията (Live Session Log)</h3>
+            <a href="/export-bundle" class="btn btn-xs btn-primary">⬇ Свали всички логове + резултати (ZIP)</a>
+          </div>
+          <div id="live-log-box" class="log-box">Очакване на събития...</div>
+        </div>
+      </div>
+
+      <!-- TAB 3: ЛАБОРАТОРИЯ (КОНФИГУРАЦИЯ + ГЕНЕРАЛИЗАЦИЯ) -->
+      <div id="tab-lab" class="tab-content">
+        <div class="config-grid">
+          <div class="sub-card">
+            <h3 class="cyan">Популация A (Циан)</h3>
+            <div class="form-row">
+              <label>Архитектура:</label>
+              <select id="cfg-arch-a" class="select-input">
+                <option value="mlp_4">MLP 4 неврона (компактна)</option>
+                <option value="mlp_12">MLP 12 неврона (баланс)</option>
+                <option value="mlp_24">MLP 24 неврона (голяма)</option>
+                <option value="deep_12_8">Deep MLP (12 → 8)</option>
+                <option value="rnn_8">RNN Elman 8 (с памет)</option>
+                <option value="neat">NEAT (еволюираща топология)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Активация:</label>
+              <select id="cfg-act-a" class="select-input">
+                <option value="tanh">tanh</option>
+                <option value="relu">ReLU</option>
+                <option value="silu">SiLU (Swish)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Селекция:</label>
+              <select id="cfg-sel-a" class="select-input">
+                <option value="tournament">Tournament (k=4)</option>
+                <option value="rank">Rank Selection</option>
+                <option value="top_pool">Top 20% Pool</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Популация: <strong id="lbl-pop-a">50</strong></label>
+              <input type="range" id="cfg-pop-a" min="20" max="120" step="10" value="50" oninput="document.getElementById('lbl-pop-a').textContent=this.value" />
+            </div>
+            <label class="inline-check">
+              <input type="checkbox" id="cfg-adapt-a" checked /> Адаптивна мутация + Extinction shock
+            </label>
+          </div>
+
+          <div class="sub-card border-magenta" id="cfg-card-b">
+            <h3 class="magenta">Популация B (Дуел режим)</h3>
+            <div class="form-row">
+              <label>Архитектура B:</label>
+              <select id="cfg-arch-b" class="select-input">
+                <option value="mlp_4">MLP 4 неврона</option>
+                <option value="mlp_12">MLP 12 неврона</option>
+                <option value="mlp_24" selected>MLP 24 неврона (голяма)</option>
+                <option value="deep_12_8">Deep MLP (12 → 8)</option>
+                <option value="rnn_8">RNN Elman 8 (с памет)</option>
+                <option value="neat">NEAT (еволюираща топология)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Активация B:</label>
+              <select id="cfg-act-b" class="select-input">
+                <option value="tanh">tanh</option>
+                <option value="relu">ReLU</option>
+                <option value="silu">SiLU</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Селекция B:</label>
+              <select id="cfg-sel-b" class="select-input">
+                <option value="tournament">Tournament (k=4)</option>
+                <option value="rank">Rank Selection</option>
+                <option value="top_pool">Top 20% Pool</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Популация B: <strong id="lbl-pop-b">50</strong></label>
+              <input type="range" id="cfg-pop-b" min="20" max="120" step="10" value="50" oninput="document.getElementById('lbl-pop-b').textContent=this.value" />
+            </div>
+            <label class="inline-check">
+              <input type="checkbox" id="cfg-adapt-b" checked /> Адаптивна мутация B
+            </label>
+          </div>
+        </div>
+
+        <div class="sub-card">
+          <h3>Среда, Физика и LiDAR сензори</h3>
+          <div class="env-row">
+            <div class="form-row">
+              <label>Физика:</label>
+              <select id="cfg-physics" class="select-input">
+                <option value="drift" selected>Drift Pro (инерция + сцепление)</option>
+                <option value="arcade">Arcade (класическа)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>LiDAR лъчи:</label>
+              <select id="cfg-rays" class="select-input">
+                <option value="5">5 лъча (+2 телеметрия)</option>
+                <option value="7" selected>7 лъча (+2 телеметрия)</option>
+                <option value="9">9 лъча (+2 телеметрия)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Сензорен шум σ: <strong id="lbl-noise">0%</strong></label>
+              <input type="range" id="cfg-noise" min="0" max="25" step="1" value="0" oninput="document.getElementById('lbl-noise').textContent=this.value+'%'" />
+            </div>
+          </div>
+          <button class="btn btn-primary full-w" onclick="applyLabConfig()">Приложи конфигурацията</button>
+        </div>
+
+        <!-- Тест за генерализация (Train vs Unseen Test) -->
+        <div class="sub-card">
+          <div class="panel-header compact">
+            <h3>🎯 Тест за Генерализация (Невиждани писти)</h3>
+            <button class="btn btn-sm btn-primary" onclick="runGeneralizationTest()">Тествай шампиона</button>
+          </div>
+          <p class="muted-sm">Оценява текущия шампион на 3 непознати писти (чисто и с 6% сензорен шум), за да измери Overfitting vs Generalization.</p>
+          <div id="gen-test-output" class="gen-results">Натисни „Тествай шампиона“, след като колите се обучат поне няколко поколения.</div>
+        </div>
+      </div>
+
+      <!-- TAB 4: BATCH НАУЧЕН ЕКСПЕРИМЕНТ -->
+      <div id="tab-batch" class="tab-content">
+        <div class="sub-card">
+          <h3>🧪 Multi-Seed Научен Експеримент (За доклад)</h3>
+          <p class="muted-sm">Изпълнява независими симулации с различни random seeds на заден план и изчислява Mean ± 95% CI, сходимост и генерализация на невиждана писта.</p>
+
+          <div class="arch-checks">
+            <label class="chip-toggle"><input type="checkbox" class="batch-arch" value="mlp_4" checked /> MLP 4</label>
+            <label class="chip-toggle"><input type="checkbox" class="batch-arch" value="mlp_24" checked /> MLP 24</label>
+            <label class="chip-toggle"><input type="checkbox" class="batch-arch" value="rnn_8" checked /> RNN 8</label>
+            <label class="chip-toggle"><input type="checkbox" class="batch-arch" value="neat" checked /> NEAT</label>
+            <label class="chip-toggle"><input type="checkbox" class="batch-arch" value="deep_12_8" /> Deep 12-8</label>
+          </div>
+
+          <div class="env-row">
+            <div class="form-row">
+              <label>Seeds (повт.):</label>
+              <input type="number" id="batch-seeds" class="select-input" value="3" min="2" max="10" />
+            </div>
+            <div class="form-row">
+              <label>Поколения:</label>
+              <input type="number" id="batch-gens" class="select-input" value="15" min="5" max="50" />
+            </div>
+            <div class="form-row">
+              <label>Популация:</label>
+              <input type="number" id="batch-pop" class="select-input" value="36" min="16" max="80" />
+            </div>
+          </div>
+
+          <div class="env-row">
+            <div class="form-row">
+              <label>Train писта:</label>
+              <select id="batch-train" class="select-input">
+                <option value="classic">Класическа</option>
+                <option value="monza">Монца</option>
+                <option value="serpent">Серпентина</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Unseen Test писта:</label>
+              <select id="batch-test" class="select-input">
+                <option value="technical" selected>Технична</option>
+                <option value="serpent">Серпентина</option>
+                <option value="random">Случайна</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Шум σ:</label>
+              <input type="number" id="batch-noise" class="select-input" value="0.03" min="0" max="0.2" step="0.01" />
+            </div>
+          </div>
+
+          <div class="batch-actions">
+            <button id="btn-start-batch" class="btn btn-primary" onclick="startBatchExperiment()">▶ Стартирай Експеримент</button>
+            <button id="btn-cancel-batch" class="btn" style="display:none" onclick="cancelBatchExperiment()">⏹ Спри</button>
+            <a id="btn-batch-csv" href="/api/experiments/csv" class="btn" style="display:none">⬇ Изтегли Batch CSV</a>
+          </div>
+
+          <div class="progress-wrap">
+            <div class="progress-bar"><div id="batch-progress-fill" class="progress-fill"></div></div>
+            <span id="batch-status-text" class="muted-sm">Готов за старт</span>
+          </div>
+        </div>
+
+        <div id="batch-results-area" style="display:none">
+          <div class="table-wrap">
+            <table class="data-table" id="batch-table">
+              <thead>
+                <tr>
+                  <th>Архитектура</th>
+                  <th>Парам.</th>
+                  <th>Best Fit ± 95% CI</th>
+                  <th>Сход. %</th>
+                  <th>Unseen (Чист/Шум)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <div class="chart-card">
+            <div class="chart-title">Сравнение по поколения (Mean Best Fitness през всички seeds)</div>
+            <div class="chart-wrapper small">
+              <canvas id="batchChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js?v=4"></script>
+</body>
+</html>
